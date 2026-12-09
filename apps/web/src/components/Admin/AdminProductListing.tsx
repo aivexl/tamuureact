@@ -392,7 +392,7 @@ const ProductForm: React.FC<{ product?: any, allProducts: any[], onSave: (data: 
         is_special: product?.is_special || 0,
         is_featured: product?.is_featured || 0,
         is_landing_featured: product?.is_landing_featured || 0,
-        hide_chat: product?.hide_chat || 0
+        hide_chat: product?.hide_chat ? 1 : 0
     });
 
     const [kontakUtama, setKontakUtama] = useState<'whatsapp' | 'phone' | 'instagram' | 'facebook' | 'tiktok' | 'tokopedia' | 'shopee' | 'tiktokshop' | 'chat' | 'x' | 'youtube' | 'website'>(
@@ -450,7 +450,7 @@ const ProductForm: React.FC<{ product?: any, allProducts: any[], onSave: (data: 
                     google_maps_url: latestMatch.google_maps_url || prev.google_maps_url,
                     kategori_produk: latestMatch.kategori_produk || prev.kategori_produk,
                     kota: latestMatch.kota || prev.kota,
-                    hide_chat: latestMatch.hide_chat || prev.hide_chat
+                    hide_chat: latestMatch.hide_chat ?? prev.hide_chat
                 }));
 
                 if (latestMatch.kontak_utama) {
@@ -666,7 +666,7 @@ const ProductForm: React.FC<{ product?: any, allProducts: any[], onSave: (data: 
                                                     x_url: details.x_url || prev.x_url,
                                                     kategori_produk: details.kategori_produk || prev.kategori_produk,
                                                     kota: details.kota || prev.kota,
-                                                    hide_chat: details.hide_chat || prev.hide_chat
+                                                    hide_chat: details.hide_chat ?? prev.hide_chat
                                                 }));
                                                 
                                                 if (details.kategori_produk) {

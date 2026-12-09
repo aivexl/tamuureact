@@ -2692,7 +2692,7 @@ export default {
                             kategori_produk, kota, is_admin_listing, custom_store_name,
                             tiktok_url, youtube_url, x_url, website_url, tokopedia_url, shopee_url, tiktokshop_url,
                             alamat_lengkap, google_maps_url, is_special, is_featured, is_landing_featured,
-                            whatsapp, phone, instagram, facebook, kontak_utama
+                            whatsapp, phone, instagram, facebook, kontak_utama, hide_chat
                         } = body;
 
                         const finalStatus = status || 'PUBLISHED';
@@ -2722,9 +2722,9 @@ export default {
                                     kategori_produk, kota, is_admin_listing, custom_store_name,
                                     tiktok_url, youtube_url, x_url, website_url, tokopedia_url, shopee_url, tiktokshop_url,
                                     is_approved, slug, alamat_lengkap, google_maps_url, is_special, is_featured, is_landing_featured,
-                                    whatsapp, phone, instagram, facebook, kontak_utama
+                                    whatsapp, phone, instagram, facebook, kontak_utama, hide_chat
                                     )
-                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                     `).bind(
                                     productId, vendorId, finalNama || '(Tanpa Nama)', deskripsi || '-',
                                     harga_estimasi || null, finalStatus, kategori_produk || null,
@@ -2739,7 +2739,8 @@ export default {
                                     is_featured ? 1 : 0,
                                     is_landing_featured ? 1 : 0,
                                     whatsapp || null, phone || null, instagram || null, facebook || null,
-                                    kontak_utama
+                                    kontak_utama,
+                                    hide_chat ? 1 : 0
                                     )
                                     ];
                         if (Array.isArray(images) && images.length > 0) {
@@ -2815,6 +2816,7 @@ export default {
                         if (body.is_special !== undefined) addField('is_special', body.is_special ? 1 : 0);
                         if (body.is_featured !== undefined) addField('is_featured', body.is_featured ? 1 : 0);
                         if (body.is_landing_featured !== undefined) addField('is_landing_featured', body.is_landing_featured ? 1 : 0);
+                        if (body.hide_chat !== undefined) addField('hide_chat', body.hide_chat ? 1 : 0);
                         
                         // Local generateSlug to avoid scope issues
                         const localGenerateSlug = (text) => {
