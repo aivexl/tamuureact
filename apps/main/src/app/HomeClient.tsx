@@ -16,6 +16,7 @@ import { Container } from '@/components/ui/Container';
 import { MultiCarousel } from '@/components/ui/MultiCarousel';
 import { ProductCard } from '@/components/Shop/ProductCard';
 import { ProductGrid } from '@/components/Shop/ProductGrid';
+import { VendorGrid } from '@/components/Shop/VendorGrid';
 import { SpecialAdsScroller } from '@/components/Shop/SpecialAdsScroller';
 import { SEOListingFooter } from '@/components/Shop/SEOListingFooter';
 import { PremiumLoader } from '@/components/ui/PremiumLoader';
@@ -27,10 +28,14 @@ export default function HomeContent() {
     const searchParams = useSearchParams();
     const router = useRouter();
     
-    const [activeTab, setActiveTab] = useState<'products' | 'stores'>('products');
+    const initialTab = searchParams.get('tab');
+    const [activeTab, setActiveTab] = useState<'products' | 'stores'>(
+        initialTab === 'stores' || initialTab === 'vendor' ? 'stores' : 'products'
+    );
     const [data, setData] = useState<any>({ 
         slides: [], 
         products: [], 
+        vendors: [],
         featured: [], 
         blog: [],
         categories: [],
@@ -48,9 +53,10 @@ export default function HomeContent() {
             setIsLoading(true);
             try {
                 // Fetch comprehensive home data
-                const [slidesRes, productsRes, featuredRes, blogRes, catRes, adsBannerRes, specialProductsRes] = await Promise.all([
+                const [slidesRes, productsRes, vendorsRes, featuredRes, blogRes, catRes, adsBannerRes, specialProductsRes] = await Promise.all([
                     fetch(`${API_BASE}/api/shop/carousel`).then(r => r.json()),
                     fetch(`${API_BASE}/api/shop/products/discovery?limit=50`).then(r => r.json()),
+                    fetch(`${API_BASE}/api/shop/directory`).then(r => r.ok ? r.json() : { vendors: [] }).catch(() => ({ vendors: [] })),
                     fetch(`${API_BASE}/api/shop/products/featured`).then(r => r.json()),
                     fetch(`${API_BASE}/api/blog?limit=6`).then(r => r.json()),
                     fetch(`${API_BASE}/api/shop/categories`).then(r => r.json()),
@@ -61,6 +67,7 @@ export default function HomeContent() {
                 setData({
                     slides: slidesRes?.slides || [],
                     products: productsRes?.products || [],
+                    vendors: vendorsRes?.vendors || [],
                     featured: featuredRes?.products || [],
                     blog: blogRes || [],
                     categories: catRes?.categories || [],
@@ -93,6 +100,22 @@ export default function HomeContent() {
             return matchesCategory;
         });
     }, [data.products, currentCategory]);
+
+    const filteredVendors = useMemo(() => {
+        if (currentCategory === 'all') return data.vendors;
+        const selectedCat = data.categories.find((c: any) => c.slug?.toLowerCase() === currentCategory);
+        const normalizedTarget = (selectedCat?.name || currentCategory).toLowerCase();
+        return data.vendors.filter((v: any) => {
+            const vendorCat = (v.nama_kategori || '').toLowerCase();
+            const vendorCatSlug = vendorCat.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            return (
+                (selectedCat?.id && v.category_id === selectedCat.id) ||
+                vendorCat === normalizedTarget ||
+                vendorCat.includes(currentCategory) ||
+                vendorCatSlug === currentCategory
+            );
+        });
+    }, [data.vendors, data.categories, currentCategory]);
 
     const handleCategoryClick = useCallback((slug: string) => {
         const params = new URLSearchParams(searchParams.toString());
@@ -220,13 +243,21 @@ export default function HomeContent() {
                     </div>
                 </section>
 
-                {/* All Products Grid with Load More */}
+                {/* All Products / Vendors Grid with Load More */}
                 <section className="mb-32">
-                    <ProductGrid 
-                        products={filteredProducts}
-                        fallbackProducts={data.products}
-                        title={activeTab === 'products' ? 'Semua Produk' : 'Semua Vendor'}
-                    />
+                    {activeTab === 'products' ? (
+                        <ProductGrid 
+                            products={filteredProducts}
+                            fallbackProducts={data.products}
+                            title="Semua Produk"
+                        />
+                    ) : (
+                        <VendorGrid 
+                            vendors={filteredVendors}
+                            fallbackVendors={data.vendors}
+                            title="Semua Vendor"
+                        />
+                    )}
                 </section>
 
                 {/* RESTORED BLOG SECTION (FIXED DATA MAPPING) */}

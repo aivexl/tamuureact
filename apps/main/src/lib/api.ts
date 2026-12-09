@@ -400,6 +400,16 @@ export interface Product {
 }
 
 export const shop = {
+    async getDirectory(category?: string, query?: string) {
+        const params = new URLSearchParams();
+        if (category && category !== 'All' && category !== 'all') params.append('category', category);
+        if (query) params.append('q', query);
+        const res = await safeFetch(`${API_BASE}/api/shop/directory?${params.toString()}`);
+        if (!res.ok) throw new Error('Failed to fetch vendor directory');
+        const data = await res.json();
+        return sanitizeValue(data.vendors || []);
+    },
+
     async getVendorMe(userId: string) {
         const res = await safeFetch(`${API_BASE}/api/shop/vendor/me?userId=${userId}&_t=${Date.now()}`, {
             cache: 'no-store'
