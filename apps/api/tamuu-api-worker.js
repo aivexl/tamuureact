@@ -2030,7 +2030,7 @@ export default {
                 }
             }
 
-            // 6. PUBLIC DISCOVERY: Shop Directory (with Sponsored Ads)
+            // 6. PUBLIC DISCOVERY: Shop Directory (with Sponsored Ads & Admin-Created Vendors)
             if (path === '/api/shop/directory' && method === 'GET') {
                 try {
                     const category = getParam('category');
@@ -2040,7 +2040,8 @@ export default {
                         SELECT m.id, m.nama_toko, m.slug, m.logo_url, m.banner_url, m.is_sponsored, m.kota, m.is_landing_featured, m.kontak_utama, c.name as nama_kategori,
                         (SELECT COUNT(*) FROM shop_wishlist sw JOIN shop_products sp ON sw.product_id = sp.id WHERE sp.vendor_id = m.id) as wishlist_count,
                         (SELECT AVG(rating) FROM shop_product_reviews r JOIN shop_products p ON r.product_id = p.id WHERE p.vendor_id = m.id) as avg_rating,
-                        (SELECT COUNT(*) FROM shop_product_reviews r JOIN shop_products p ON r.product_id = p.id WHERE p.vendor_id = m.id) as review_count
+                        (SELECT COUNT(*) FROM shop_product_reviews r JOIN shop_products p ON r.product_id = p.id WHERE p.vendor_id = m.id) as review_count,
+                        m.created_at
                         FROM shop_vendors m
                         LEFT JOIN shop_category c ON m.category_id = c.id
                         LEFT JOIN users u ON m.user_id = u.id
@@ -2062,7 +2063,84 @@ export default {
                     query += ` ORDER BY m.is_sponsored DESC, m.created_at DESC LIMIT 50`;
 
                     const vendorsRes = await env.DB.prepare(query).bind(...params).all();
-                    return json({ success: true, vendors: vendorsRes.results || [] }, corsHeaders);
+                    const realVendors = vendorsRes.results || [];
+
+                    // Also include distinct vendors created by Admin via custom_store_name
+                    let adminQuery = `
+                        SELECT
+                            MIN(p.id) as sample_product_id,
+                            TRIM(p.custom_store_name) as nama_toko,
+                            MAX(p.kota) as kota,
+                            MAX(p.kategori_produk) as nama_kategori,
+                            MAX(p.is_landing_featured) as is_landing_featured,
+                            MAX(p.kontak_utama) as kontak_utama,
+                            MAX(p.created_at) as created_at,
+                            (SELECT COUNT(*) FROM shop_wishlist sw JOIN shop_products sp ON sw.product_id = sp.id WHERE sp.is_admin_listing = 1 AND LOWER(TRIM(sp.custom_store_name)) = LOWER(TRIM(p.custom_store_name))) as wishlist_count,
+                            (SELECT AVG(r.rating) FROM shop_product_reviews r JOIN shop_products sp ON r.product_id = sp.id WHERE sp.is_admin_listing = 1 AND LOWER(TRIM(sp.custom_store_name)) = LOWER(TRIM(p.custom_store_name))) as avg_rating,
+                            (SELECT COUNT(*) FROM shop_product_reviews r JOIN shop_products sp ON r.product_id = sp.id WHERE sp.is_admin_listing = 1 AND LOWER(TRIM(sp.custom_store_name)) = LOWER(TRIM(p.custom_store_name))) as review_count
+                        FROM shop_products p
+                        WHERE p.is_admin_listing = 1
+                          AND p.status = 'PUBLISHED'
+                          AND p.is_approved = 1
+                          AND TRIM(COALESCE(p.custom_store_name, '')) != ''
+                    `;
+                    const adminParams = [];
+                    if (category && category !== 'All' && category !== 'Semua') {
+                        adminQuery += ` AND p.kategori_produk = ?`;
+                        adminParams.push(category);
+                    }
+                    if (search) {
+                        adminQuery += ` AND (p.custom_store_name LIKE ? OR p.nama_produk LIKE ?)`;
+                        adminParams.push(`%${search}%`, `%${search}%`);
+                    }
+                    adminQuery += ` GROUP BY LOWER(TRIM(p.custom_store_name)) ORDER BY MAX(p.created_at) DESC LIMIT 50`;
+
+                    const adminVendorsRes = await env.DB.prepare(adminQuery).bind(...adminParams).all();
+                    const adminRows = adminVendorsRes.results || [];
+
+                    // Fetch sample product cover image for each admin-created vendor
+                    const sampleIds = adminRows.map(r => r.sample_product_id).filter(Boolean);
+                    const imageMap = new Map();
+                    if (sampleIds.length > 0) {
+                        const placeholders = sampleIds.map(() => '?').join(',');
+                        const imgRes = await env.DB.prepare(
+                            `SELECT product_id, image_url FROM shop_product_images WHERE product_id IN (${placeholders}) ORDER BY order_index ASC`
+                        ).bind(...sampleIds).all();
+                        for (const img of (imgRes.results || [])) {
+                            if (!imageMap.has(img.product_id)) {
+                                imageMap.set(img.product_id, img.image_url);
+                            }
+                        }
+                    }
+
+                    const adminVendors = adminRows.map(row => {
+                        const storeSlug = generateSlug(row.nama_toko) || row.sample_product_id;
+                        return {
+                            id: `admin-store-${storeSlug}`,
+                            nama_toko: row.nama_toko,
+                            slug: `vendor-${storeSlug}`,
+                            logo_url: null,
+                            banner_url: imageMap.get(row.sample_product_id) || null,
+                            is_sponsored: 0,
+                            kota: row.kota,
+                            is_landing_featured: row.is_landing_featured || 0,
+                            kontak_utama: row.kontak_utama || null,
+                            nama_kategori: row.nama_kategori || 'Vendor',
+                            wishlist_count: row.wishlist_count || 0,
+                            avg_rating: row.avg_rating || 0,
+                            review_count: row.review_count || 0,
+                            is_admin_vendor: 1,
+                            created_at: row.created_at
+                        };
+                    });
+
+                    const combinedVendors = [...realVendors, ...adminVendors].sort((a, b) => {
+                        const sponsoredDiff = (b.is_sponsored || 0) - (a.is_sponsored || 0);
+                        if (sponsoredDiff !== 0) return sponsoredDiff;
+                        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+                    });
+
+                    return json({ success: true, vendors: combinedVendors }, corsHeaders);
                 } catch (error) {
                     return json({ error: 'Failed to fetch directory', details: error.message }, { ...corsHeaders, status: 500 });
                 }
@@ -3380,6 +3458,41 @@ export default {
                 if (!slug) return json({ error: 'Slug required' }, { ...corsHeaders, status: 400 });
 
                 try {
+                    const authHeader = request.headers.get('Authorization');
+                    const isAuthorized = authHeader && authHeader.length > 20; // Basic check for JWT presence
+
+                    const buildRedactedContacts = (src) => ({
+                        alamat: isAuthorized ? (src?.alamat || src?.alamat_lengkap || "") : "Login untuk melihat alamat",
+                        whatsapp: isAuthorized ? (src?.whatsapp || "") : "08xxxxxxxxxx",
+                        instagram: isAuthorized ? (src?.instagram || "") : "@xxxxxxxx",
+                        facebook: isAuthorized ? (src?.facebook || "") : "xxxxxx",
+                        tiktok: isAuthorized ? (src?.tiktok || src?.tiktok_url || "") : "xxxxxx",
+                        website: isAuthorized ? (src?.website || src?.website_url || "") : "xxxxxx.xxx",
+                        email: isAuthorized ? (src?.email || "") : "xxxxx@xxxxx.xxx",
+                        phone: isAuthorized ? (src?.phone || "") : "08xxxxxxxxxx",
+                        shopee_url: isAuthorized ? (src?.shopee_url || "") : null,
+                        tokopedia_url: isAuthorized ? (src?.tokopedia_url || "") : null,
+                        tiktokshop_url: isAuthorized ? (src?.tiktokshop_url || "") : null,
+                        youtube: isAuthorized ? (src?.youtube || src?.youtube_url || "") : null,
+                        x_url: isAuthorized ? (src?.x_url || "") : null,
+                        google_maps_url: isAuthorized ? (src?.google_maps_url || "") : null,
+                        isLocked: !isAuthorized
+                    });
+
+                    const attachImages = async (rows) => {
+                        const ids = rows.map(p => p.id);
+                        let imgs = [];
+                        if (ids.length > 0) {
+                            const placeholders = ids.map(() => '?').join(',');
+                            const imagesRes = await env.DB.prepare(`SELECT * FROM shop_product_images WHERE product_id IN (${placeholders}) ORDER BY order_index ASC`).bind(...ids).all();
+                            imgs = imagesRes.results || [];
+                        }
+                        return rows.map(p => ({
+                            ...p,
+                            images: imgs.filter(img => img.product_id === p.id)
+                        }));
+                    };
+
                     const vendor = await env.DB.prepare(`
                         SELECT m.*, c.name as nama_kategori, m.kontak_utama,
                         (SELECT AVG(rating) FROM shop_product_reviews r JOIN shop_products p ON r.product_id = p.id WHERE p.vendor_id = m.id) as avg_rating,
@@ -3389,7 +3502,56 @@ export default {
                         WHERE m.slug = ?
                     `).bind(slug).first();
 
-                    if (!vendor) return json({ error: 'Store not found' }, { ...corsHeaders, status: 404 });
+                    if (!vendor) {
+                        // Fallback: check if slug corresponds to an admin-created virtual vendor (custom_store_name)
+                        const targetSlug = slug.replace(/^vendor-/, '');
+                        const adminProductsRes = await env.DB.prepare(`
+                            SELECT p.*,
+                            (SELECT AVG(rating) FROM shop_product_reviews WHERE product_id = p.id) as avg_rating,
+                            (SELECT COUNT(*) FROM shop_product_reviews WHERE product_id = p.id) as review_count
+                            FROM shop_products p
+                            WHERE p.is_admin_listing = 1 AND p.status = "PUBLISHED" AND p.is_approved = 1
+                            AND TRIM(COALESCE(p.custom_store_name, '')) != ''
+                            ORDER BY p.created_at DESC
+                        `).all();
+
+                        const matchingProducts = (adminProductsRes.results || []).filter(p => {
+                            const s = generateSlug(p.custom_store_name);
+                            return s === targetSlug || s === slug;
+                        });
+
+                        if (matchingProducts.length === 0) {
+                            return json({ error: 'Store not found' }, { ...corsHeaders, status: 404 });
+                        }
+
+                        const productsWithImages = await attachImages(matchingProducts);
+                        const first = productsWithImages[0];
+                        const totalReviews = productsWithImages.reduce((acc, p) => acc + (p.review_count || 0), 0);
+                        const weightedRating = totalReviews > 0
+                            ? productsWithImages.reduce((acc, p) => acc + ((p.avg_rating || 0) * (p.review_count || 0)), 0) / totalReviews
+                            : 0;
+
+                        const adminVendor = {
+                            id: `admin-store-${targetSlug}`,
+                            nama_toko: first.custom_store_name.trim(),
+                            slug,
+                            logo_url: null,
+                            banner_url: first.images?.[0]?.image_url || null,
+                            kota: first.kota || 'Nasional',
+                            nama_kategori: first.kategori_produk || 'Vendor',
+                            kontak_utama: first.kontak_utama || null,
+                            avg_rating: weightedRating,
+                            review_count: totalReviews,
+                            is_admin_vendor: 1
+                        };
+
+                        return json({
+                            success: true,
+                            vendor: adminVendor,
+                            products: productsWithImages,
+                            contacts: buildRedactedContacts(first)
+                        }, corsHeaders);
+                    }
 
                     // Fetch published products
                     const productsRows = await env.DB.prepare(`
@@ -3401,53 +3563,14 @@ export default {
                         ORDER BY p.created_at DESC
                     `).bind(vendor.id).all();
 
-                    const products = productsRows.results;
-
-                    // Fetch images for products
-                    const productIds = products.map(p => p.id);
-                    let productImages = [];
-                    if (productIds.length > 0) {
-                        const placeholders = productIds.map(() => '?').join(',');
-                        const imagesRes = await env.DB.prepare(`SELECT * FROM shop_product_images WHERE product_id IN (${placeholders}) ORDER BY order_index ASC`).bind(...productIds).all();
-                        productImages = imagesRes.results;
-                    }
-
-                    // Attach images to products
-                    const productsWithImages = products.map(p => ({
-                        ...p,
-                        images: productImages.filter(img => img.product_id === p.id)
-                    }));
-
-                    // PRIVACY REDACTION: CURIOSITY GAP
-                    // Check if request has a valid session (optional, but for enterprise we check headers)
-                    const authHeader = request.headers.get('Authorization');
+                    const productsWithImages = await attachImages(productsRows.results || []);
                     const contacts = await env.DB.prepare('SELECT * FROM shop_contacts WHERE vendor_id = ?').bind(vendor.id).first();
-
-                    const isAuthorized = authHeader && authHeader.length > 20; // Basic check for JWT presence
-
-                    const redactedContacts = {
-                        alamat: isAuthorized ? (contacts?.alamat || "") : "Login untuk melihat alamat",
-                        whatsapp: isAuthorized ? (contacts?.whatsapp || "") : "08xxxxxxxxxx",
-                        instagram: isAuthorized ? (contacts?.instagram || "") : "@xxxxxxxx",
-                        facebook: isAuthorized ? (contacts?.facebook || "") : "xxxxxx",
-                        tiktok: isAuthorized ? (contacts?.tiktok || "") : "xxxxxx",
-                        website: isAuthorized ? (contacts?.website || "") : "xxxxxx.xxx",
-                        email: isAuthorized ? (contacts?.email || "") : "xxxxx@xxxxx.xxx",
-                        phone: isAuthorized ? (contacts?.phone || "") : "08xxxxxxxxxx",
-                        shopee_url: isAuthorized ? (contacts?.shopee_url || "") : null,
-                        tokopedia_url: isAuthorized ? (contacts?.tokopedia_url || "") : null,
-                        tiktokshop_url: isAuthorized ? (contacts?.tiktokshop_url || "") : null,
-                        youtube: isAuthorized ? (contacts?.youtube || "") : null,
-                        x_url: isAuthorized ? (contacts?.x_url || "") : null,
-                        google_maps_url: isAuthorized ? (contacts?.google_maps_url || "") : null,
-                        isLocked: !isAuthorized
-                    };
 
                     return json({
                         success: true,
                         vendor,
                         products: productsWithImages,
-                        contacts: redactedContacts
+                        contacts: buildRedactedContacts(contacts)
                     }, corsHeaders);
                 } catch (error) {
                     return json({ error: 'Failed to fetch storefront' }, { ...corsHeaders, status: 500 });
