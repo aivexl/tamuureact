@@ -2473,7 +2473,7 @@ export default {
                                 p.tiktok_url, p.youtube_url, p.x_url, p.website_url, p.tokopedia_url, p.shopee_url, p.tiktokshop_url,
                                 p.is_approved, p.slug, p.alamat_lengkap, p.google_maps_url, 
                                 p.is_special, p.is_featured, p.is_landing_featured,
-                                p.whatsapp, p.phone, p.instagram, p.facebook, p.kontak_utama,
+                                p.whatsapp, p.phone, p.instagram, p.facebook, p.kontak_utama, p.hide_chat,
                                 p.created_at, p.updated_at,
                                 p.id as product_id, 
                                 p.created_at as product_created_at,
